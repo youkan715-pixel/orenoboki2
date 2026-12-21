@@ -18,6 +18,7 @@
     localStorage.setItem(key + '-broken', raw); return def;
   }
   function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch { toast('記録を保存できません。端末の空き容量を確かめてください。'); return false; } }
+  // weekday・weekend は使っていない。公開済みのスプシ側が設定の必須項目として見るので残す
   const DEF = { exam: '2027-02-07', weekday: 60, weekend: 120, at: 0 };
   let settings = load(K.set, DEF, C.okSettings), log = load(K.log, [], Array.isArray);
   const uid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
@@ -108,7 +109,7 @@
     form.onsubmit = e => {
       e.preventDefault(); const v = readInput(form.querySelector('[data-kind]')); if (isBlank(v) && !form.dataset.blank) { form.dataset.blank = 1; return toast('未記入です。もう一度押すと、答えを見ます。'); }
       const r = x.k === 'j' ? journalResult(o, v) : sheetResult(o, v), pass = C.isPass({ k: x.k, s: r.s });
-      add({ k: x.k, id: x.id, tp: x.p.topic, s: r.s, ...(x.seed && { sd: x.seed }), ...(ses.src && { src: ses.src }) }); ses.scores.push(r.s);
+      add({ k: x.k, id: x.id, tp: x.p.topic, s: r.s, ...(x.seed && { sd: x.seed }) }); ses.scores.push(r.s);
       form.parentElement.className = ''; form.outerHTML = `<div class="card" id="res" tabindex="-1"><p class="verdict ${pass ? 'ok' : 'ng'}">${pass ? '正解' : x.k === 'j' ? '不正解' : `${Object.values(r.ok).filter(Boolean).length} / ${Object.keys(r.ok).length} 欄 正解`}</p>${r.html}<p></p><a href="#/topic/${x.p.topic}" class="sub" id="toTopic">この論点の解説を見る</a></div><div class="row"><button class="btn p w" id="next">${ses.i + 1 < ses.list.length ? '次の問題' : '結果を見る'}</button></div>`;
       $('#res').focus({ preventScroll: true }); $('#res').scrollIntoView({ block: 'start' }); scrollBy(0, -64);
       $('#next').onclick = () => { ses.i++; vRun(); };
@@ -118,7 +119,7 @@
   function vDone() {
     const s = ses, avg = s.scores.reduce((a, b) => a + b, 0) / s.scores.length;
     if (s.quiz && !s.logged) { s.logged = true; add({ k: 'Q', id: s.quiz, tp: s.quiz, s: avg }); }
-    const miss = s.list.filter((x, i) => !C.isPass({ k: x.k, s: s.scores[i] })), next = s.quiz && DB.topics[DB.topics.findIndex(t => t.id === s.quiz) + 1];
+    const miss = s.list.filter((x, i) => !C.isPass({ k: x.k, s: s.scores[i] })), next = s.quiz && order.find(t => t.id !== s.quiz && C.topicStatus(log, t.id) === 'new');
     show('結果', `<div class="card"><p class="sub">${esc(s.title)}</p><p class="big">${pct(avg)}</p><p>${s.quiz ? avg >= 0.8 ? 'この論点は合格です。' : '8割で合格です。間違えた問題は明日の復習に出ます。' : miss.length ? `間違えた${miss.length}問は、明日の復習に出ます。` : '全問正解です。'}</p></div>${miss.length ? '<button class="btn w" id="again">間違えた問題をもう一度</button><p></p>' : ''}${next ? `<a class="btn w" href="#/topic/${next.id}">次の論点：${esc(next.title)}</a><p></p>` : ''}<button class="btn p w" id="end">終わる</button>`, { focus: 1, back: leave });
     $('#end').onclick = leave; if (miss.length) $('#again').onclick = () => start(s.title, miss.map(x => item(x.id)), { back: s.back });
   }
@@ -134,35 +135,44 @@
   }
   const studied = () => new Set(log.filter(e => e.k === 'Q' || e.k === 'L').map(e => e.id));
 
-  // ---- 今日 ----
+  // ---- ホーム ----
+  const REVIEW = 10, order = C.course(DB.topics);
   function vToday() {
-    const now = Date.now(), pl = C.plan({ topics: DB.topics, bigs: DB.bigs, mocks: DB.mocks, log, settings, now }), today = C.dayOf(now);
+    const now = Date.now(), today = C.dayOf(now), re = C.recommend({ topics: DB.topics, bigs: DB.bigs, mocks: DB.mocks, log, exam: settings.exam, now });
     const wk = C.weak(log).slice(0, 3), cnt = a => { const t = DB.topics.filter(x => x.area === a); return [t.filter(x => C.topicStatus(log, x.id) === 'pass').length, t.length]; };
-    const lbl = x => x.type === 'review' ? `復習 ${x.n}問` : x.type === 'topic' ? x.title : x.type === 'mock' ? `模試 第${x.no}回` : x.type === 'big' ? `総合問題：${x.title}` : `仕訳 ${x.n}問`;
-    const mock = load(K.mock, null, v => v === null || !!v.start), prog = ([a, b], n) => `<div class="card"><div class="row"><b class="grow">${n}</b><span class="sub">${a} / ${b} 論点 合格</span></div><div class="bar"><i style="width:${a / b * 100}%"></i></div></div>`;
-    show('今日', `${mock ? '<a class="btn p w" href="#/exam">途中の模試に戻る</a><p></p>' : ''}<div class="card"><p class="sub">${jd(today)}</p><p class="big">${pl.left > 0 ? `あと${pl.left}日` : pl.left === 0 ? '受験日です' : '受験日を過ぎました'}</p><p class="sub">${pl.left >= 0 ? `受験日 ${jd(settings.exam)}` : '<a href="#/settings">次の受験日を設定する</a>'}</p></div>
-${pl.short ? '<p class="note">今の学習時間だと、受験日の14日前までに全部は終わりません。工業と、よく出る仕訳から先に出しています。<a href="#/settings">学習時間を見直す</a></p>' : ''}
-<h2>今日の学習</h2>${pl.items.length ? `<ul class="list">${pl.items.map((x, i) => `<li><button data-i="${i}"><span class="mark ${x.done ? 'pass' : ''}">${x.done ? '✓' : ''}</span><span class="grow">${esc(lbl(x))}${x.done ? '<span class="sub">　済み</span>' : ''}</span><span class="m">約${x.min}分</span></button></li>`).join('')}</ul>` : '<p class="card">今日の予定はありません。「解く」から好きな問題を選べます。</p>'}
+    const row = x => { // [見出し, 題, 右の目安]
+      if (x.type === 'topic') return [x.cont ? '続きから' : '次の論点', topicOf[x.id].title, `約${topicOf[x.id].min}分`];
+      if (x.type === 'review') return ['間違えた問題', `復習 ${x.n}問`, x.n > REVIEW ? `${REVIEW}問ずつ` : ''];
+      if (x.type === 'big') { const b = DB.bigs.find(y => y.id === x.id); return ['総合問題', b.title, `約${b.min}分`]; }
+      return ['模試', `第${x.no}回`, '90分'];
+    };
+    const mock = getMock(), prog = ([a, b], n) => `<div class="card"><div class="row"><b class="grow">${n}</b><span class="sub">${a} / ${b} 論点 合格</span></div><div class="bar"><i style="width:${a / b * 100}%"></i></div></div>`;
+    show('ホーム', `${mock ? '<a class="btn p w" href="#/exam">途中の模試に戻る</a><p></p>' : ''}<div class="card"><p class="big">${re.left > 0 ? `受験まであと${re.left}日` : re.left === 0 ? '受験日です' : '受験日を過ぎました'}</p><p class="sub">${re.left < 0 ? '<a href="#/settings">次の受験日を設定する</a>' : re.rest ? `まだ開いていない論点は${re.rest}個。${re.perWeek ? `週に${re.perWeek}個ほど進めると、受験の2週間前に一周できます。` : ''}` : '全部の論点を一度は開きました。'}</p></div>
+<h2>おすすめ</h2><ul class="list">${re.items.map((x, i) => { const [a, b, c] = row(x); return `<li><button data-i="${i}"><span class="grow"><span class="sub">${a}</span><br>${i ? esc(b) : `<b>${esc(b)}</b>`}</span><span class="m">${c}</span></button></li>`; }).join('')}<li><a href="#/learn"><span class="grow">ほかの論点を選ぶ</span></a></li></ul>
+<h2>すきま時間に</h2><ul class="list"><li><button data-q="j"><span class="grow">仕訳を3問</span><span class="m">約5分</span></button></li><li><button data-q="c"><span class="grow">計算を1問</span><span class="m">約4分</span></button></li></ul>
 <h2>苦手な論点</h2>${wk.length ? `<ul class="list">${wk.map(w => `<li><a href="#/topic/${w.tp}"><span class="grow">${esc(topicOf[w.tp].title)}</span><span class="m">正答率 ${pct(w.rate)}</span></a></li>`).join('')}</ul>` : '<p class="sub">1つの論点を5問以上解くと、正答率8割未満のものがここに出ます。</p>'}
 <h2>進み具合</h2><div class="grid2">${prog(cnt('s'), '商業簿記')}${prog(cnt('k'), '工業簿記')}</div><p class="sub"><a href="#/settings" id="sync">${syncText()}</a></p>`, { tab: 'today' });
     on('[data-i]', b => {
-      const x = pl.items[b.dataset.i];
-      if (x.type === 'review') { const l = C.dueList(log, settings.exam, today).today.map(d => item(d.id)).filter(Boolean); l.length ? start('復習', l) : toast('今日の復習は終わっています。'); }
-      else if (x.type === 'topic') go('#/topic/' + x.id); else if (x.type === 'mock') go('#/mock');
-      else if (x.type === 'big') start('総合問題', [item(x.id)]);
-      else { const s = studied(); start('仕訳', pickSet(DB.journals.filter(p => s.has(p.topic)), x.n), { src: 'd' }); }
+      const x = re.items[b.dataset.i];
+      if (x.type === 'topic') go('#/topic/' + x.id); else if (x.type === 'mock') go('#/mock'); else if (x.type === 'big') start('総合問題', [item(x.id)]);
+      else start('復習', C.dueList(log, settings.exam, today).map(d => item(d.id)).filter(Boolean).slice(0, REVIEW));
+    });
+    on('[data-q]', b => { // 開いた論点から出す。まだなければ全部から
+      const j = b.dataset.q === 'j', all = j ? DB.journals : DB.calcs, s = studied(), l = all.filter(p => s.has(p.topic));
+      start(j ? '仕訳' : '計算', pickSet(l.length ? l : all, j ? 3 : 1));
     });
   }
 
   // ---- 学ぶ ----
-  let area = 's';
+  let area = 'all';
   function vLearn() {
-    const M = { new: ['', '未学習'], doing: ['…', '学習中'], pass: ['✓', '合格'] };
-    show('学ぶ', `<div class="seg">${[['s', '商業簿記'], ['k', '工業簿記']].map(([a, n]) => `<button data-a="${a}" aria-pressed="${area === a}">${n}</button>`).join('')}</div><ul class="list">${DB.topics.filter(t => t.area === area).map((t, i) => { const s = C.topicStatus(log, t.id); return `<li><a href="#/topic/${t.id}"><span class="mark ${s}">${M[s][0]}</span><span class="grow">${i + 1}. ${esc(t.title)}<br><span class="sub">${M[s][1]}</span></span><span class="m">約${t.min}分</span></a></li>`; }).join('')}</ul>`, { tab: 'learn' });
+    const M = { new: ['', '未学習'], doing: ['…', '学習中'], pass: ['✓', '合格'] }, st = t => C.topicStatus(log, t.id), next = order.find(t => st(t) === 'new');
+    const list = area === 'all' ? order : DB.topics.filter(t => t.area === area);
+    show('学ぶ', `<div class="seg">${[['all', 'おすすめ順'], ['s', '商業簿記'], ['k', '工業簿記']].map(([a, n]) => `<button data-a="${a}" aria-pressed="${area === a}">${n}</button>`).join('')}</div><p class="sub">どの論点からでも始められます。</p><ul class="list">${list.map((t, i) => { const s = st(t); return `<li><a href="#/topic/${t.id}"><span class="mark ${s}">${M[s][0]}</span><span class="grow">${i + 1}. ${esc(t.title)}<br><span class="sub">${area === 'all' ? (t.area === 's' ? '商業・' : '工業・') : ''}${M[s][1]}</span>${t === next ? '　<b class="next">次のおすすめ</b>' : ''}</span><span class="m">約${t.min}分</span></a></li>`; }).join('')}</ul>`, { tab: 'learn' });
     on('[data-a]', b => { area = b.dataset.a; vLearn(); });
   }
   function vTopic(id) {
-    const t = topicOf[id], l = DB.lessons[id]; if (!t) return go('#/learn'); area = t.area;
+    const t = topicOf[id], l = DB.lessons[id]; if (!t) return go('#/learn');
     if (!log.some(e => e.k === 'L' && e.id === id)) add({ k: 'L', id });
     const back = () => { if (ses && ses.resume) { ses.resume = false; go('#/run'); } else go('#/learn'); };
     show(t.title, l.parts.map((p, i) => `${l.parts.length > 1 ? `<h2>${i + 1}. ${esc(p.title)}</h2>` : ''}<div class="card"><h3>要点</h3><ul class="pt">${p.point.map(x => `<li>${x}</li>`).join('')}</ul><h3>図で見る</h3>${p.fig}</div><div class="card"><h3>例題</h3><div>${p.example.q}</div><h3>解き方</h3><ol class="steps">${p.example.steps.map((x, n) => `<li${n ? ' hidden' : ''}>${x}</li>`).join('')}</ol><button class="btn w" data-step>次の手順を見る</button></div>`).join('') + `<div class="card"><h3>よくある間違い</h3><ul class="pt">${l.pitfalls.map(x => `<li>${x}</li>`).join('')}</ul></div>${ses && ses.resume ? '<button class="btn p w" id="res">問題に戻る</button><p></p>' : ''}<button class="btn ${ses && ses.resume ? '' : 'p'} w" id="quiz">確認問題を解く</button>`, { back, tab: 'learn' });
@@ -180,7 +190,7 @@ ${pl.short ? '<p class="note">今の学習時間だと、受験日の14日前ま
     const og = (a, n) => `<optgroup label="${n}">${DB.topics.filter(t => t.area === a && has.has(t.id)).map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}</optgroup>`;
     show('解く', `<div class="seg">${[['j', '仕訳'], ['c', '計算'], ['b', '総合問題']].map(([k, n]) => `<button data-kd="${k}" aria-pressed="${sv.kind === k}">${n}</button>`).join('')}</div><label class="f">範囲<select id="tp"><option value="all">全部</option><option value="weak">苦手だけ</option><option value="s">商業簿記</option><option value="k">工業簿記</option>${og('s', '商業の論点')}${og('k', '工業の論点')}</select></label>
 ${sv.kind === 'b' ? list.length ? `<ul class="list">${list.map(p => `<li><button data-b="${p.id}"><span class="grow">${esc(p.title)}<br><span class="sub">約${p.min}分</span></span><span class="m">${last[p.id] == null ? '未挑戦' : '前回 ' + pct(last[p.id])}</span></button></li>`).join('')}</ul>` : '<p class="card">当てはまる問題がありません。</p>'
-      : `<label class="f">問題数<select id="n">${[5, 10, 20].map(n => `<option${n === sv.n ? ' selected' : ''}>${n}</option>`).join('')}</select></label><p class="sub">${list.length}${sv.kind === 'c' ? '種類。数字は毎回変わります。' : '問の中から、まだ解いていない問題と間違えた問題を先に出します。'}${sv.tp === 'weak' && !list.length ? '苦手な論点はまだありません。' : ''}</p><button class="btn p w" id="go"${list.length ? '' : ' disabled'}>始める</button>`}`, { tab: 'solve' });
+      : `<label class="f">問題数<select id="n">${[3, 5, 10, 20].map(n => `<option${n === sv.n ? ' selected' : ''}>${n}</option>`).join('')}</select></label><p class="sub">${list.length}${sv.kind === 'c' ? '種類。数字は毎回変わります。' : '問の中から、まだ解いていない問題と間違えた問題を先に出します。'}${sv.tp === 'weak' && !list.length ? '苦手な論点はまだありません。' : ''}</p><button class="btn p w" id="go"${list.length ? '' : ' disabled'}>始める</button>`}`, { tab: 'solve' });
     $('#tp').value = sv.tp; $('#tp').onchange = e => { sv.tp = e.target.value; vSolve(); }; on('[data-kd]', b => { sv.kind = b.dataset.kd; vSolve(); });
     on('[data-b]', b => start('総合問題', [item(b.dataset.b)], { back: '#/solve' }));
     if ($('#n')) { $('#n').onchange = e => { sv.n = Number(e.target.value); }; $('#go').onclick = () => start(sv.kind === 'j' ? '仕訳' : '計算', pickSet(list, sv.n), { back: '#/solve' }); }
@@ -233,12 +243,12 @@ ${rs.length ? `<h2>これまでの結果</h2><ul class="list">${rs.slice().rever
 
   // ---- 設定 ----
   function vSettings() {
-    show('設定', `<form class="card" id="sf"><label class="f">受験日<input type="date" id="ex" required value="${settings.exam}"></label><div class="grid2"><label class="f">平日の学習時間（分）<input type="number" id="w1" min="10" max="600" required value="${settings.weekday}"></label><label class="f">休日の学習時間（分）<input type="number" id="w2" min="10" max="600" required value="${settings.weekend}"></label></div><button class="btn p w">保存する</button><p></p><p class="sub">ネット試験は2027年2月22日〜3月3日が休止です。2月に受けるなら21日が最後です。紙の試験は2月28日です。</p></form>
+    show('設定', `<form class="card" id="sf"><label class="f">受験日<input type="date" id="ex" required value="${settings.exam}"></label><button class="btn p w">保存する</button><p></p><p class="sub">ネット試験は2027年2月22日〜3月3日が休止です。2月に受けるなら21日が最後です。紙の試験は2月28日です。</p></form>
 <div class="card"><h3>スマホとパソコンの同期</h3>${sync.status() ? `<p id="sync">${syncText()}</p><p class="sub">記録と設定は自分のスプレッドシートに保存しています。途中の模試だけは、始めた端末で終えてください。</p><div class="row"><button class="btn grow" id="syncgo">今すぐ同期</button><button class="btn grow" id="syncoff">この端末だけ外す</button></div>` : `<p>スプレッドシート「俺の簿記2級（記録）」の「接続」シートにある接続コードを貼ってください。</p><form id="cf"><label class="f">接続コード<input id="code" type="password" autocomplete="off" required></label><button class="btn p w">つなぐ</button></form>`}</div>
 <div class="card"><h3>記録の控え</h3><p>書き出したファイルを読み込むと、今の記録と合わさります。</p><div class="row"><button class="btn grow" id="out">書き出す</button><button class="btn grow" id="in">読み込む</button></div><input type="file" id="file" accept=".json,application/json" hidden></div>
 <div class="card"><h3>記録を消す</h3><p>${sync.status() ? '同期しているすべての端末の記録を消します。スプレッドシートには「消した記録」として控えが残ります。' : 'この端末の記録を全部消します。書き出したファイルがあれば、読み込んで戻せます。'}</p><button class="btn d" id="del">全部消す</button></div>
 <div class="card"><h3>出題範囲</h3><p>日本商工会議所の出題区分表（2022年4月施行）の2級。2027年3月31日までの試験の範囲です。2027年4月1日からは範囲が変わります。問題はすべて自作です。</p><p class="sub"><a href="https://www.kentei.ne.jp/bookkeeping/exam-list">公式の出題区分表</a></p></div>`, { back: () => go('#/today') });
-    $('#sf').onsubmit = e => { e.preventDefault(); const s = { exam: $('#ex').value, weekday: Number($('#w1').value), weekend: Number($('#w2').value) }; if (!C.okSettings(s)) return toast('入力を確かめてください。'); settings = { ...s, at: Date.now() }; if (save(K.set, settings)) { toast('保存しました。'); syncSoon(); } };
+    $('#sf').onsubmit = e => { e.preventDefault(); const s = { ...settings, exam: $('#ex').value }; if (!C.okSettings(s)) return toast('入力を確かめてください。'); settings = { ...s, at: Date.now() }; if (save(K.set, settings)) { toast('保存しました。'); syncSoon(); } };
     if ($('#cf')) $('#cf').onsubmit = e => { e.preventDefault(); connect(S.decode($('#code').value)); };
     if ($('#syncgo')) { $('#syncgo').onclick = async () => { $('#sync').textContent = '同期しています…'; await sync.sync(); if (location.hash === '#/settings') vSettings(); }; $('#syncoff').onclick = async () => { if (await ask('この端末の同期を外します。この端末の記録はそのまま残ります。', '外す')) { sync.disconnect(); vSettings(); } }; }
     $('#out').onclick = async () => {

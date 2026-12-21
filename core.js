@@ -82,11 +82,8 @@
     }
     return st;
   }
-  function dueList(log, exam, today) {
-    const list = Object.entries(reviewState(log, exam)).filter(([, v]) => v.due <= today)
-      .map(([id, v]) => ({ id, ...v })).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : 1);
-    return { all: list, today: diffDays(today, exam) <= 14 ? list : list.slice(0, 20) };
-  }
+  const dueList = (log, exam, today) => Object.entries(reviewState(log, exam)).filter(([, v]) => v.due <= today)
+    .map(([id, v]) => ({ id, ...v })).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : 1);
   function accuracy(log) {
     const by = {};
     for (const e of log.filter(isAnswer).sort((a, b) => a.t - b.t)) (by[e.tp] = by[e.tp] || []).push(e.s);
@@ -101,52 +98,27 @@
     return r;
   }
 
-  const MOCK_OFFSETS = [13, 11, 8, 6, 3];
-  const COST = { j: 1.5, c: 4, b: 20 };
-  // その日の朝の記録から決めるので、解いている途中で中身が変わらない
-  function plan({ topics, bigs, mocks, log, settings, now }) {
-    const today = dayOf(now), exam = settings.exam, left = diffDays(today, exam);
-    const past = log.filter(e => dayOf(e.t) < today), now_ = log.filter(e => dayOf(e.t) === today);
-    const capOf = d => { const w = new Date(toUTC(d)).getUTCDay(); return w === 0 || w === 6 ? settings.weekend : settings.weekday; };
-    const cap = capOf(today), items = [];
-    const due = dueList(past, exam, today).today;
-    const answered = new Set(now_.filter(isAnswer).map(e => e.id));
-    const quizzed = new Set(past.filter(e => e.k === 'Q').map(e => e.id));
-    const rest = topics.filter(t => !quizzed.has(t.id));
-    const need = rest.reduce((a, t) => a + t.min, 0);
-    let total = 0;
-    for (let d = today; d < addDays(exam, -14); d = addDays(d, 1)) total += capOf(d) * 0.7; // 3割は復習に残す
-    const short = need > total;
-    if (due.length) items.push({ type: 'review', n: due.length, min: Math.round(due.reduce((a, x) => a + COST[x.k], 0)), done: due.every(x => answered.has(x.id)) });
-    let used = items.reduce((a, x) => a + x.min, 0);
-    const last = left <= 14;
-    if (last && left >= 0) {
-      const done = new Set(past.filter(e => e.k === 'M').map(e => e.id));
-      const next = mocks.find(m => !done.has('M:' + m.no));
-      if (next && MOCK_OFFSETS.filter(o => o >= left).length > done.size) { items.push({ type: 'mock', no: next.no, min: 90, done: now_.some(e => e.k === 'M') }); used += 90; }
-    }
-    const order = short || last ? rest.slice().sort((a, b) => a.pr - b.pr || topics.indexOf(a) - topics.indexOf(b)) : alternate(rest);
-    const quota = last ? cap - used : cap * Math.min(1, total ? need / total : 1) * 0.7;
-    let sum = 0;
-    for (const t of order) {
-      if (sum >= quota || left < 0) break;
-      if ((sum > 0 || last) && used + t.min > cap) break;
-      items.push({ type: 'topic', id: t.id, title: t.title, min: t.min, done: now_.some(e => e.k === 'Q' && e.id === t.id) });
-      sum += t.min; used += t.min;
-    }
-    if (left >= 0 && !rest.length) {
-      const tried = new Set(past.filter(e => e.k === 'b').map(e => e.id)), b = bigs.find(x => !tried.has(x.id));
-      if (b && used + b.min <= cap) { items.push({ type: 'big', id: b.id, title: b.title, min: b.min, done: answered.has(b.id) }); used += b.min; }
-    }
-    if (left >= 0 && quizzed.size && cap - used >= 10) items.push({ type: 'drill', n: 10, min: 15, done: now_.filter(e => e.k === 'j' && e.src === 'd').length >= 10 });
-    return { left, short: short && !last, items };
-  }
-  function alternate(list) {
-    const k = list.filter(t => t.area === 'k'), s = list.filter(t => t.area === 's'), out = [];
-    // 本数が違うので、割合をそろえて混ぜる
+  // 学ぶ順番。商業と工業を割合をそろえて混ぜる
+  function course(topics) {
+    const k = topics.filter(t => t.area === 'k'), s = topics.filter(t => t.area === 's'), out = [];
     let i = 0, j = 0;
     while (i < k.length || j < s.length) (j >= s.length || (i < k.length && (i + 1) / (k.length + 1) <= (j + 1) / (s.length + 1))) ? out.push(k[i++]) : out.push(s[j++]);
     return out;
+  }
+  // おすすめ。量は決めない。続き → 次の論点 → 復習 → 仕上げ（総合問題・模試）
+  function recommend({ topics, bigs, mocks, log, exam, now }) {
+    const today = dayOf(now), left = diffDays(today, exam), order = course(topics), items = [];
+    const doing = order.filter(t => topicStatus(log, t.id) === 'doing'), fresh = order.filter(t => topicStatus(log, t.id) === 'new');
+    const seen = id => Math.max(...log.filter(e => e.id === id && (e.k === 'L' || e.k === 'Q')).map(e => e.t));
+    const cont = doing.sort((a, b) => seen(b.id) - seen(a.id))[0];
+    if (cont) items.push({ type: 'topic', id: cont.id, cont: true });
+    if (fresh[0]) items.push({ type: 'topic', id: fresh[0].id });
+    const due = dueList(log, exam, today).length; if (due) items.push({ type: 'review', n: due });
+    const tried = new Set(log.map(e => e.id)), big = bigs.find(b => !tried.has(b.id)), mock = mocks.find(m => !tried.has('M:' + m.no));
+    if (!fresh.length && big) items.push({ type: 'big', id: big.id });
+    if (mock && (!fresh.length || (left >= 0 && left <= 14))) items.push({ type: 'mock', no: mock.no });
+    // 受験の2週間前に全論点を一度終えるための目安
+    return { left, rest: fresh.length, perWeek: left > 14 ? Math.ceil(fresh.length * 7 / (left - 14)) : 0, items };
   }
 
   function mergeLog(a, b) {
@@ -162,6 +134,6 @@
     return o;
   }
 
-  const api = { dayOf, addDays, diffDays, hash, rng, makeCalc, parseNum, gradeJournal, gradeFields, reviewState, dueList, accuracy, weak, topicStatus, plan, mergeLog, readBackup, okSettings, isPass };
+  const api = { dayOf, addDays, diffDays, hash, rng, makeCalc, parseNum, gradeJournal, gradeFields, reviewState, dueList, accuracy, weak, topicStatus, course, recommend, mergeLog, readBackup, okSettings, isPass };
   if (typeof module !== 'undefined') module.exports = api; else root.C = api;
 })(typeof self !== 'undefined' ? self : this);
