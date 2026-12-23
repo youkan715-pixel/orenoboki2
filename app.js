@@ -110,10 +110,24 @@
       e.preventDefault(); const v = readInput(form.querySelector('[data-kind]')); if (isBlank(v) && !form.dataset.blank) { form.dataset.blank = 1; return toast('未記入です。もう一度押すと、答えを見ます。'); }
       const r = x.k === 'j' ? journalResult(o, v) : sheetResult(o, v), pass = C.isPass({ k: x.k, s: r.s });
       add({ k: x.k, id: x.id, tp: x.p.topic, s: r.s, ...(x.seed && { sd: x.seed }) }); ses.scores.push(r.s);
-      form.parentElement.className = ''; form.outerHTML = `<div class="card" id="res" tabindex="-1"><p class="verdict ${pass ? 'ok' : 'ng'}">${pass ? '正解' : x.k === 'j' ? '不正解' : `${Object.values(r.ok).filter(Boolean).length} / ${Object.keys(r.ok).length} 欄 正解`}</p>${r.html}<p></p><a href="#/topic/${x.p.topic}" class="sub" id="toTopic">この論点の解説を見る</a></div><div class="row"><button class="btn p w" id="next">${ses.i + 1 < ses.list.length ? '次の問題' : '結果を見る'}</button></div>`;
+      const qText = form.previousElementSibling.innerText, canAsk = !pass && sync.status();
+      form.parentElement.className = ''; form.outerHTML = `<div class="card" id="res" tabindex="-1"><p class="verdict ${pass ? 'ok' : 'ng'}">${pass ? '正解' : x.k === 'j' ? '不正解' : `${Object.values(r.ok).filter(Boolean).length} / ${Object.keys(r.ok).length} 欄 正解`}</p>${r.html}<p></p><a href="#/topic/${x.p.topic}" class="sub" id="toTopic">この論点の解説を見る</a></div>${canAsk ? '<div class="card"><button class="btn w" id="why">なぜ間違えた？AIに聞く</button><div id="whyOut" aria-live="polite"></div></div>' : ''}<div class="row"><button class="btn p w" id="next">${ses.i + 1 < ses.list.length ? '次の問題' : '結果を見る'}</button></div>`;
       $('#res').focus({ preventScroll: true }); $('#res').scrollIntoView({ block: 'start' }); scrollBy(0, -64);
       $('#next').onclick = () => { ses.i++; vRun(); };
       $('#toTopic').onclick = () => { ses.i++; ses.resume = true; };
+      if (canAsk) askWhy(qText, $('#res').innerText);
+    };
+  }
+  // 間違えた問題の「なぜ？」。同期の入口（自分の Apps Script）経由で Claude に聞く。キーは入口の側にあり、画面には置かない。説明は保存しない。
+  const WHY_ERR = { key: '接続コードが違います。設定で入れ直してください。', nokey: 'AIのキーがまだ入っていません（Apps Script のスクリプト プロパティ ANTHROPIC_API_KEY）。', aikey: 'AIのキーが違うか、使えなくなっています。', credit: 'APIの残高が足りません。', busy: 'AIが混み合っています。少し待ってもう一度押してください。', bad: 'この問題は長すぎて送れませんでした。', ai: 'AIが説明を作れませんでした。もう一度押してください。' };
+  function askWhy(q, res) {
+    const b = $('#why'), out = $('#whyOut');
+    b.onclick = async () => {
+      const s = sync.status(); if (!s) return; b.disabled = true; b.textContent = '考えています…（20秒ほど）'; out.innerHTML = '';
+      let r = null; try { r = await (await fetch(s.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: s.key, action: 'why', q, res }) })).json(); } catch { /* 下で伝える */ }
+      if (!b.isConnected) return; // 次の問題へ進んだ
+      if (r && r.ok && r.text) { b.remove(); out.innerHTML = `<h3>AIの説明</h3><p style="white-space:pre-wrap">${esc(r.text)}</p><p class="sub">AIの説明です。正解と解き方は、上に出ているものが正しいです。</p>`; }
+      else { b.disabled = false; b.textContent = 'もう一度聞く'; out.innerHTML = `<p class="sub">${r ? WHY_ERR[r.error] || 'サーバーで失敗しました。' : '通信できませんでした。電波を確かめてください。'}</p>`; }
     };
   }
   function vDone() {
