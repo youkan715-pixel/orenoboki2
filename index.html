@@ -123,9 +123,10 @@ dialog::backdrop{background:#0008}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:9;max-width:90vw}
 #toast:empty{display:none}
 </style>
+<script src="theme.js"></script>
 </head>
 <body>
-<header><div><button class="btn s" id="back" hidden>戻る</button><h1 id="title"></h1><span id="timer" role="timer"></span><a class="btn s" id="gear" href="#/settings">設定</a></div></header>
+<header><div><button class="btn s" id="back" hidden>戻る</button><h1 id="title"></h1><span id="timer" role="timer"></span><button class="btn s" data-theme-btn></button><a class="btn s" id="gear" href="#/settings">設定</a></div></header>
 <main id="main" tabindex="-1"></main>
 <nav aria-label="メニュー"><div><a href="#/today">ホーム</a><a href="#/learn">学ぶ</a><a href="#/solve">解く</a><a href="#/mock">模試</a></div></nav>
 <dialog id="dlg"></dialog>
@@ -134,5 +135,6 @@ dialog::backdrop{background:#0008}
 <script src="sync.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="haikei.js" data-e="帳簿" data-good=".verdict.ok"></script>
 </body>
 </html>
